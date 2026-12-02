@@ -1,8 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/constants/providers.dart';
-import '../../transactions/data/transaction_repository.dart';
-import '../../transactions/domain/transaction_model.dart';
+import '../../../../core/constants/providers.dart';
+import '../../data/transaction_repository.dart';
+import '../../domain/transaction_model.dart';
 
 final selectedProviderFilterProvider = StateProvider<FinanceProvider?>((ref) => null);
 final searchQueryProvider = StateProvider<String>((ref) => '');

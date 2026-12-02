@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../data/onboarding_repository.dart';
+import '../../data/onboarding_repository.dart';
 
 /// Polls GET /api/v1/onboarding/forwarding-status every 5 seconds while active
 /// so the Setup Wizard automatically flips to a green "Forwarding Connected" badge

@@ -47,7 +47,7 @@ jobs:
       EXPORT_METHOD: ${{ github.event.inputs.export_method || 'ad-hoc' }}
       API_BASE_URL: ${{ github.event.inputs.api_base_url || 'https://api.yourdomain.com' }}
       BUNDLE_ID: com.financet.app
-      IOS_DEPLOYMENT_TARGET: '13.0'
+      IOS_DEPLOYMENT_TARGET: '14.0'
 
     steps:
       - name: Checkout repository
@@ -70,6 +70,7 @@ jobs:
           if [ ! -d "ios/Runner.xcodeproj" ]; then
             echo "Runner.xcodeproj not found — bootstrapping Flutter iOS project..."
             mkdir -p /tmp/financet_ios_backup
+            [ -f "ios/Podfile" ] && cp ios/Podfile /tmp/financet_ios_backup/Podfile
             [ -f "ios/Runner/Runner.entitlements" ] && cp ios/Runner/Runner.entitlements /tmp/financet_ios_backup/Runner.entitlements
             [ -d "ios/ShareExtension" ] && cp -R ios/ShareExtension /tmp/financet_ios_backup/ShareExtension
 
@@ -78,11 +79,12 @@ jobs:
 
             flutter create --platforms=ios --org com.financet --project-name financet_app .
 
-            # Normalize Bundle Identifier to com.financet.app and minimum deployment target to iOS 13.0
+            # Normalize Bundle Identifier to com.financet.app and minimum deployment target to iOS 14.0
             sed -i '' "s/com.financet.financetApp/${BUNDLE_ID}/g" ios/Runner.xcodeproj/project.pbxproj
             sed -i '' "s/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;/IPHONEOS_DEPLOYMENT_TARGET = ${IOS_DEPLOYMENT_TARGET};/g" ios/Runner.xcodeproj/project.pbxproj
 
-            # Restore custom entitlements & ShareExtension
+            # Restore custom Podfile, entitlements & ShareExtension
+            [ -f "/tmp/financet_ios_backup/Podfile" ] && cp /tmp/financet_ios_backup/Podfile ios/Podfile
             [ -f "/tmp/financet_ios_backup/Runner.entitlements" ] && cp /tmp/financet_ios_backup/Runner.entitlements ios/Runner/Runner.entitlements
             [ -d "/tmp/financet_ios_backup/ShareExtension" ] && cp -R /tmp/financet_ios_backup/ShareExtension ios/
 
@@ -112,14 +114,13 @@ jobs:
       - name: Install Flutter packages
         run: flutter pub get
 
-      - name: Configure Podfile & install CocoaPods dependencies
+      - name: Static analysis (Dart compile check)
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Install CocoaPods dependencies
         run: |
-          if [ -f "ios/Podfile" ]; then
-            sed -i '' "s/# platform :ios, '[0-9.]*'/platform :ios, '${IOS_DEPLOYMENT_TARGET}'/g" ios/Podfile
-            sed -i '' "s/platform :ios, '[0-9.]*'/platform :ios, '${IOS_DEPLOYMENT_TARGET}'/g" ios/Podfile
-            cd ios
-            pod install --repo-update
-          fi
+          cd ios
+          pod install --repo-update
 
       # ------------------------------------------------------------------
       # PATH A: UNSIGNED IPA (No Apple Developer account / certificates)
