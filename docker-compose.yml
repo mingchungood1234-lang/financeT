@@ -33,12 +33,12 @@ services:
         required: false
     environment:
       NODE_ENV: ${NODE_ENV:-production}
-      PORT: ${PORT:-3000}
+      PORT: 5000
       HOST: 0.0.0.0
       # Always use the internal Docker network hostname `postgres` inside the container
       DATABASE_URL: postgresql://${POSTGRES_USER:-financet}:${POSTGRES_PASSWORD:-financet_secret}@postgres:5432/${POSTGRES_DB:-financet}?schema=public
     ports:
-      - "${PORT:-3000}:3000"
+      - "${PORT:-5000}:5000"
 
 volumes:
   financet_pgdata:
