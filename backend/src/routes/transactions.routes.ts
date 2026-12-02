@@ -1,12 +1,20 @@
+import crypto from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { prisma } from '../db/prisma.js';
 import { requireApiKey } from '../middleware/auth.js';
 import { getMonthlySummary } from '../services/analytics.service.js';
+import { recalculateAccountBalance } from '../services/balance.service.js';
+import { categorizeTransaction } from '../utils/categorizer.js';
+import { convertToMyr, normalizeCurrency } from '../utils/fx.js';
+
+const providerEnum = z.enum(['TNG', 'CIMB', 'WISE', 'HLB', 'CASH']);
+const directionEnum = z.enum(['INFLOW', 'OUTFLOW', 'INTERNAL_TRANSFER']);
 
 const listQuerySchema = z.object({
-  provider: z.enum(['TNG', 'CIMB', 'WISE', 'HLB']).optional(),
-  direction: z.enum(['INFLOW', 'OUTFLOW', 'INTERNAL_TRANSFER']).optional(),
+  provider: providerEnum.optional(),
+  direction: directionEnum.optional(),
   category: z.string().optional(),
   uncategorizedOnly: z
     .enum(['true', 'false'])
@@ -18,11 +26,58 @@ const listQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).default(0),
 });
 
+const createManualTransactionSchema = z.object({
+  provider: providerEnum,
+  toProvider: providerEnum.optional(), // Optional destination account for manual INTERNAL_TRANSFER
+  direction: directionEnum,
+  amount: z.coerce.number().positive(),
+  currency: z.string().min(2).max(5).default('MYR'),
+  merchantOrCounterparty: z.string().min(1).max(120),
+  category: z.string().min(1).max(60).optional(),
+  referenceNo: z.string().max(64).nullable().optional(),
+  occurredAt: z.string().datetime().optional(),
+});
+
 const patchTransactionSchema = z.object({
+  provider: providerEnum.optional(),
+  direction: directionEnum.optional(),
+  amount: z.coerce.number().positive().optional(),
+  currency: z.string().min(2).max(5).optional(),
   category: z.string().min(1).max(60).optional(),
   merchantOrCounterparty: z.string().min(1).max(120).optional(),
-  direction: z.enum(['INFLOW', 'OUTFLOW', 'INTERNAL_TRANSFER']).optional(),
+  referenceNo: z.string().max(64).nullable().optional(),
+  occurredAt: z.string().datetime().optional(),
 });
+
+function serializeTransaction(t: {
+  id: string;
+  provider: string;
+  direction: string;
+  amount: Prisma.Decimal;
+  currency: string;
+  myrEquivalent: Prisma.Decimal;
+  merchantOrCounterparty: string;
+  category: string;
+  referenceNo: string | null;
+  sourceChannel: string;
+  pairedTransactionId: string | null;
+  occurredAt: Date;
+}) {
+  return {
+    id: t.id,
+    provider: t.provider,
+    direction: t.direction,
+    amount: Number(t.amount),
+    currency: t.currency,
+    myrEquivalent: Number(t.myrEquivalent),
+    merchantOrCounterparty: t.merchantOrCounterparty,
+    category: t.category,
+    referenceNo: t.referenceNo,
+    sourceChannel: t.sourceChannel,
+    pairedTransactionId: t.pairedTransactionId,
+    occurredAt: t.occurredAt.toISOString(),
+  };
+}
 
 export async function transactionsRoutes(app: FastifyInstance): Promise<void> {
   // List transactions with provider, search, month, and Uncategorized Review filters
@@ -32,7 +87,9 @@ export async function transactionsRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const parsed = listQuerySchema.safeParse(request.query);
       if (!parsed.success) {
-        return reply.code(400).send({ error: 'Invalid query params', details: parsed.error.flatten() });
+        return reply
+          .code(400)
+          .send({ error: 'Invalid query params', details: parsed.error.flatten() });
       }
 
       const q = parsed.data;
@@ -52,7 +109,7 @@ export async function transactionsRoutes(app: FastifyInstance): Promise<void> {
       if (q.search) {
         where.OR = [
           { merchantOrCounterparty: { contains: q.search, mode: 'insensitive' } },
-          { category: { contains: q.search, mode: 'insensitive' } },
+          { category: { contains: q.category ?? q.search, mode: 'insensitive' } },
           { referenceNo: { contains: q.search, mode: 'insensitive' } },
         ];
       }
@@ -77,25 +134,152 @@ export async function transactionsRoutes(app: FastifyInstance): Promise<void> {
 
       return reply.code(200).send({
         total,
-        items: items.map((t) => ({
-          id: t.id,
-          provider: t.provider,
-          direction: t.direction,
-          amount: Number(t.amount),
-          currency: t.currency,
-          myrEquivalent: Number(t.myrEquivalent),
-          merchantOrCounterparty: t.merchantOrCounterparty,
-          category: t.category,
-          referenceNo: t.referenceNo,
-          sourceChannel: t.sourceChannel,
-          pairedTransactionId: t.pairedTransactionId,
-          occurredAt: t.occurredAt.toISOString(),
-        })),
+        items: items.map(serializeTransaction),
       });
     }
   );
 
-  // Recategorize or edit a transaction (used by Swipe-to-Recategorize in Flutter)
+  // Manual Quick-Add (Expense | Income | Transfer) with automatic account balance recalculation
+  app.post(
+    '/api/v1/transactions',
+    { preHandler: requireApiKey },
+    async (request, reply) => {
+      const parsed = createManualTransactionSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply
+          .code(400)
+          .send({ error: 'Invalid transaction payload', details: parsed.error.flatten() });
+      }
+
+      const userId = request.authUser!.id;
+      const data = parsed.data;
+      const currency = normalizeCurrency(data.currency);
+      const myrEquivalent = convertToMyr(data.amount, currency);
+      const occurredAt = data.occurredAt ? new Date(data.occurredAt) : new Date();
+      const category =
+        data.category ?? categorizeTransaction(data.merchantOrCounterparty, data.direction);
+
+      const created = await prisma.$transaction(async (tx) => {
+        const accountLabel = `${data.provider} Account`;
+        const sourceAccount = await tx.account.upsert({
+          where: {
+            userId_provider_accountLabel: {
+              userId,
+              provider: data.provider,
+              accountLabel,
+            },
+          },
+          update: { lastSyncedAt: new Date() },
+          create: {
+            userId,
+            provider: data.provider,
+            accountLabel,
+            currency,
+            lastSyncedAt: new Date(),
+          },
+        });
+
+        const manualHash = crypto
+          .createHash('sha256')
+          .update(`manual|${userId}|${Date.now()}|${crypto.randomUUID()}`)
+          .digest('hex');
+
+        const primary = await tx.transaction.create({
+          data: {
+            userId,
+            accountId: sourceAccount.id,
+            provider: data.provider,
+            direction: data.direction,
+            amount: new Prisma.Decimal(data.amount.toFixed(4)),
+            currency,
+            myrEquivalent: new Prisma.Decimal(myrEquivalent.toFixed(4)),
+            merchantOrCounterparty: data.merchantOrCounterparty,
+            category:
+              data.direction === 'INTERNAL_TRANSFER' ? 'Wallet Reload / Transfer' : category,
+            referenceNo: data.referenceNo ?? null,
+            sourceChannel: 'MANUAL',
+            fingerprintHash: manualHash,
+            rawPayload: {
+              source: 'MANUAL_QUICK_ADD',
+              ...(data.direction === 'INTERNAL_TRANSFER' ? { transferLeg: 'DEBIT' } : {}),
+            },
+            occurredAt,
+          },
+        });
+
+        // If user created a Transfer between two distinct providers, create paired CREDIT leg
+        if (
+          data.direction === 'INTERNAL_TRANSFER' &&
+          data.toProvider &&
+          data.toProvider !== data.provider
+        ) {
+          const destLabel = `${data.toProvider} Account`;
+          const destAccount = await tx.account.upsert({
+            where: {
+              userId_provider_accountLabel: {
+                userId,
+                provider: data.toProvider,
+                accountLabel: destLabel,
+              },
+            },
+            update: { lastSyncedAt: new Date() },
+            create: {
+              userId,
+              provider: data.toProvider,
+              accountLabel: destLabel,
+              currency,
+              lastSyncedAt: new Date(),
+            },
+          });
+
+          const pairHash = crypto
+            .createHash('sha256')
+            .update(`manual_pair|${userId}|${Date.now()}|${crypto.randomUUID()}`)
+            .digest('hex');
+
+          const counterpart = await tx.transaction.create({
+            data: {
+              userId,
+              accountId: destAccount.id,
+              provider: data.toProvider,
+              direction: 'INTERNAL_TRANSFER',
+              amount: new Prisma.Decimal(data.amount.toFixed(4)),
+              currency,
+              myrEquivalent: new Prisma.Decimal(myrEquivalent.toFixed(4)),
+              merchantOrCounterparty: `Transfer from ${data.provider}`,
+              category: 'Wallet Reload / Transfer',
+              referenceNo: data.referenceNo ?? null,
+              sourceChannel: 'MANUAL',
+              fingerprintHash: pairHash,
+              pairedTransactionId: primary.id,
+              rawPayload: {
+                source: 'MANUAL_QUICK_ADD',
+                transferLeg: 'CREDIT',
+              },
+              occurredAt,
+            },
+          });
+
+          await tx.transaction.update({
+            where: { id: primary.id },
+            data: { pairedTransactionId: counterpart.id },
+          });
+
+          await recalculateAccountBalance(destAccount.id, tx);
+        }
+
+        const updatedBalance = await recalculateAccountBalance(sourceAccount.id, tx);
+        return { primary, updatedBalance };
+      });
+
+      return reply.code(201).send({
+        transaction: serializeTransaction(created.primary),
+        accountBalance: created.updatedBalance,
+      });
+    }
+  );
+
+  // Full Transaction Edit (amount, provider, category, merchant, direction, date) + Balance Recalc
   app.patch(
     '/api/v1/transactions/:id',
     { preHandler: requireApiKey },
@@ -103,27 +287,113 @@ export async function transactionsRoutes(app: FastifyInstance): Promise<void> {
       const { id } = request.params as { id: string };
       const parsed = patchTransactionSchema.safeParse(request.body);
       if (!parsed.success) {
-        return reply.code(400).send({ error: 'Invalid update payload', details: parsed.error.flatten() });
+        return reply
+          .code(400)
+          .send({ error: 'Invalid update payload', details: parsed.error.flatten() });
       }
 
+      const userId = request.authUser!.id;
       const existing = await prisma.transaction.findFirst({
-        where: { id, userId: request.authUser!.id },
+        where: { id, userId },
       });
 
       if (!existing) {
         return reply.code(404).send({ error: 'Transaction not found' });
       }
 
-      const updated = await prisma.transaction.update({
-        where: { id },
-        data: parsed.data,
+      const data = parsed.data;
+      const result = await prisma.$transaction(async (tx) => {
+        const nextProvider = data.provider ?? existing.provider;
+        const nextCurrency = normalizeCurrency(data.currency ?? existing.currency);
+        const nextAmount = data.amount ?? Number(existing.amount);
+        const nextMyr = convertToMyr(nextAmount, nextCurrency);
+
+        let nextAccountId = existing.accountId;
+        if (nextProvider !== existing.provider) {
+          const newAccount = await tx.account.upsert({
+            where: {
+              userId_provider_accountLabel: {
+                userId,
+                provider: nextProvider,
+                accountLabel: `${nextProvider} Account`,
+              },
+            },
+            update: { lastSyncedAt: new Date() },
+            create: {
+              userId,
+              provider: nextProvider,
+              accountLabel: `${nextProvider} Account`,
+              currency: nextCurrency,
+              lastSyncedAt: new Date(),
+            },
+          });
+          nextAccountId = newAccount.id;
+        }
+
+        const updated = await tx.transaction.update({
+          where: { id },
+          data: {
+            provider: nextProvider,
+            accountId: nextAccountId,
+            direction: data.direction ?? existing.direction,
+            amount: new Prisma.Decimal(nextAmount.toFixed(4)),
+            currency: nextCurrency,
+            myrEquivalent: new Prisma.Decimal(nextMyr.toFixed(4)),
+            category: data.category ?? existing.category,
+            merchantOrCounterparty:
+              data.merchantOrCounterparty ?? existing.merchantOrCounterparty,
+            referenceNo: data.referenceNo !== undefined ? data.referenceNo : existing.referenceNo,
+            occurredAt: data.occurredAt ? new Date(data.occurredAt) : existing.occurredAt,
+          },
+        });
+
+        await recalculateAccountBalance(existing.accountId, tx);
+        const newBalance =
+          nextAccountId !== existing.accountId
+            ? await recalculateAccountBalance(nextAccountId, tx)
+            : await recalculateAccountBalance(existing.accountId, tx);
+
+        return { updated, newBalance };
       });
 
       return reply.code(200).send({
-        id: updated.id,
-        category: updated.category,
-        direction: updated.direction,
-        merchantOrCounterparty: updated.merchantOrCounterparty,
+        ...serializeTransaction(result.updated),
+        accountBalance: result.newBalance,
+      });
+    }
+  );
+
+  // Delete Transaction + Automatic Balance Recalculation (and clean pair unlink)
+  app.delete(
+    '/api/v1/transactions/:id',
+    { preHandler: requireApiKey },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      const userId = request.authUser!.id;
+
+      const existing = await prisma.transaction.findFirst({
+        where: { id, userId },
+      });
+
+      if (!existing) {
+        return reply.code(404).send({ error: 'Transaction not found' });
+      }
+
+      const accountBalance = await prisma.$transaction(async (tx) => {
+        if (existing.pairedTransactionId) {
+          await tx.transaction.updateMany({
+            where: { id: existing.pairedTransactionId, userId },
+            data: { pairedTransactionId: null },
+          });
+        }
+        await tx.transaction.delete({ where: { id } });
+        return recalculateAccountBalance(existing.accountId, tx);
+      });
+
+      return reply.code(200).send({
+        deleted: true,
+        id,
+        accountBalance,
       });
     }
   );
@@ -135,7 +405,7 @@ export async function transactionsRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const schema = z.object({
         month: z.string().regex(/^\d{4}-\d{2}$/).optional(),
-        provider: z.enum(['TNG', 'CIMB', 'WISE', 'HLB']).optional(),
+        provider: providerEnum.optional(),
       });
       const parsed = schema.safeParse(request.query);
       if (!parsed.success) {

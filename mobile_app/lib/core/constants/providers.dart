@@ -4,7 +4,8 @@ enum FinanceProvider {
   tng('TNG', 'TNG eWallet', Color(0xFF005EB8), 'my.com.tngdigital.ewallet', 'tngd://'),
   cimb('CIMB', 'CIMB', Color(0xFFED1C24), 'com.cimbmalaysia.octo', 'cimbocto://'),
   wise('WISE', 'Wise', Color(0xFF9FE870), 'com.transferwise.android', 'wise://'),
-  hlb('HLB', 'HLB', Color(0xFF002D72), 'my.com.hongleong.hlbconnect', 'hlbconnect://');
+  hlb('HLB', 'HLB', Color(0xFF002D72), 'my.com.hongleong.hlbconnect', 'hlbconnect://'),
+  cash('CASH', 'Cash', Color(0xFF0D9488), '', '');
 
   const FinanceProvider(
     this.apiCode,
@@ -20,8 +21,13 @@ enum FinanceProvider {
   final String androidPackage;
   final String iosUrlScheme;
 
+  bool get isAutomatedChannel => this != FinanceProvider.cash;
+
   Color get foregroundColor =>
       this == FinanceProvider.wise ? const Color(0xFF163300) : Colors.white;
+
+  static List<FinanceProvider> get automatedProviders =>
+      values.where((p) => p.isAutomatedChannel).toList();
 
   static FinanceProvider fromCode(String code) {
     return FinanceProvider.values.firstWhere(
@@ -53,6 +59,15 @@ class AppCategories {
     'Salary & Income',
     'Wallet Reload / Transfer',
     'Uncategorized',
+  ];
+
+  static const List<String> budgetable = [
+    'Food & Dining',
+    'Groceries',
+    'Transport & Tolls',
+    'Shopping',
+    'Bills & Utilities',
+    'Health & Wellness',
   ];
 
   static IconData iconFor(String category) {

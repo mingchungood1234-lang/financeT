@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
-import '../../data/transaction_repository.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../domain/transaction_model.dart';
 import '../providers/transaction_providers.dart';
 import '../widgets/provider_filter_bar.dart';
@@ -19,7 +19,7 @@ class TransactionsScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Transactions'),
+        title: const Text('Ledger'),
       ),
       body: Column(
         children: [
@@ -28,7 +28,7 @@ class TransactionsScreen extends ConsumerWidget {
             child: TextField(
               decoration: const InputDecoration(
                 hintText: 'Search merchant, category, or ref no...',
-                prefixIcon: Icon(Icons.search_rounded),
+                prefixIcon: Icon(Icons.search_rounded, color: AppTheme.secondaryText),
               ),
               onChanged: (value) => ref.read(searchQueryProvider.notifier).state = value,
             ),
@@ -44,16 +44,20 @@ class TransactionsScreen extends ConsumerWidget {
                 FilterChip(
                   label: const Text('Uncategorized Review'),
                   selected: uncategorizedOnly,
-                  avatar: const Icon(Icons.rate_review_outlined, size: 18),
+                  selectedColor: AppTheme.warningBg,
+                  checkmarkColor: AppTheme.warningAmber,
+                  avatar: Icon(
+                    Icons.rate_review_outlined,
+                    size: 17,
+                    color: uncategorizedOnly ? AppTheme.warningAmber : AppTheme.secondaryText,
+                  ),
                   onSelected: (val) =>
                       ref.read(uncategorizedOnlyProvider.notifier).state = val,
                 ),
                 const Spacer(),
                 Text(
-                  'Swipe left to recategorize',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
+                  'Tap to edit • Swipe to tag',
+                  style: theme.textTheme.labelSmall?.copyWith(color: AppTheme.secondaryText),
                 ),
               ],
             ),
@@ -62,7 +66,12 @@ class TransactionsScreen extends ConsumerWidget {
             child: txAsync.when(
               data: (items) {
                 if (items.isEmpty) {
-                  return const Center(child: Text('No matching transactions found.'));
+                  return const Center(
+                    child: Text(
+                      'No matching transactions found.',
+                      style: TextStyle(color: AppTheme.secondaryText),
+                    ),
+                  );
                 }
 
                 // Group transactions by date header
@@ -75,7 +84,7 @@ class TransactionsScreen extends ConsumerWidget {
 
                 final keys = grouped.keys.toList();
                 return ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
                   itemCount: keys.length,
                   itemBuilder: (context, idx) {
                     final dateLabel = keys[idx];
@@ -88,7 +97,7 @@ class TransactionsScreen extends ConsumerWidget {
                           child: Text(
                             dateLabel,
                             style: theme.textTheme.labelLarge?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
+                              color: AppTheme.secondaryText,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -96,14 +105,8 @@ class TransactionsScreen extends ConsumerWidget {
                         for (final tx in dayItems)
                           TransactionTile(
                             transaction: tx,
-                            onRecategorize: (newCat) async {
-                              ref.read(localCategoryOverridesProvider.notifier).update(
-                                    (state) => {...state, tx.id: newCat},
-                                  );
-                              await ref
-                                  .read(transactionRepositoryProvider)
-                                  .recategorize(transactionId: tx.id, category: newCat);
-                            },
+                            onRecategorize: (newCat) =>
+                                ref.read(ledgerProvider.notifier).recategorize(tx.id, newCat),
                           ),
                       ],
                     );

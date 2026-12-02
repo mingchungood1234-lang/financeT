@@ -1,6 +1,7 @@
 import {
   EMAIL_DOMAIN_TO_PROVIDER,
   PACKAGE_TO_PROVIDER,
+  type AutomatedProvider,
   type ParsedTransaction,
   type Provider,
 } from '../types/domain.js';
@@ -11,18 +12,22 @@ import { tngParser } from './tng.parser.js';
 import type { ParserInput, ProviderParser } from './types.js';
 import { wiseParser } from './wise.parser.js';
 
-const PARSER_MAP: Record<Provider, ProviderParser> = {
+const PARSER_MAP: Record<AutomatedProvider, ProviderParser> = {
   TNG: tngParser,
   CIMB: cimbParser,
   HLB: hlbParser,
   WISE: wiseParser,
 };
 
-export function detectProviderFromPackage(packageName: string): Provider | null {
+export function detectProviderFromPackage(packageName: string): AutomatedProvider | null {
   return PACKAGE_TO_PROVIDER[packageName.trim()] ?? null;
 }
 
-export function detectProviderFromEmail(sender: string, subject?: string, body?: string): Provider | null {
+export function detectProviderFromEmail(
+  sender: string,
+  subject?: string,
+  body?: string
+): AutomatedProvider | null {
   const lowerSender = sender.toLowerCase();
   for (const [domain, provider] of Object.entries(EMAIL_DOMAIN_TO_PROVIDER)) {
     if (lowerSender.includes(domain)) {
@@ -47,7 +52,7 @@ export function detectProviderFromEmail(sender: string, subject?: string, body?:
 }
 
 export async function parseTransactionPayload(params: {
-  provider: Provider;
+  provider: AutomatedProvider;
   input: ParserInput;
   allowLlmFallback?: boolean;
 }): Promise<ParsedTransaction | null> {

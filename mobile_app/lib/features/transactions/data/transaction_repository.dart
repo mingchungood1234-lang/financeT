@@ -10,46 +10,111 @@ class TransactionRepository {
 
   final Dio _dio;
 
-  Future<List<FinanceTransaction>> fetchTransactions({
-    FinanceProvider? provider,
-    bool uncategorizedOnly = false,
-    String? search,
-  }) async {
+  static const Map<String, double> _fxToMyr = {
+    'MYR': 1.0,
+    'USD': 4.45,
+    'SGD': 3.31,
+    'EUR': 4.82,
+    'GBP': 5.65,
+  };
+
+  double convertToMyr(double amount, String currency) {
+    final rate = _fxToMyr[currency.toUpperCase()] ?? 1.0;
+    return double.parse((amount * rate).toStringAsFixed(2));
+  }
+
+  Future<List<FinanceTransaction>> fetchAllTransactions() async {
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '/api/v1/transactions',
-        queryParameters: {
-          if (provider != null) 'provider': provider.apiCode,
-          if (uncategorizedOnly) 'uncategorizedOnly': 'true',
-          if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
-        },
+        queryParameters: {'limit': 200},
       );
-      final items = (response.data?['items'] as List<dynamic>? ?? [])
+      return (response.data?['items'] as List<dynamic>? ?? [])
           .map((e) => FinanceTransaction.fromJson(e as Map<String, dynamic>))
           .toList();
-      return items;
     } catch (_) {
-      return _sampleTransactions(
-        provider: provider,
-        uncategorizedOnly: uncategorizedOnly,
-        search: search,
-      );
+      return _seedDemoTransactions();
     }
   }
 
-  Future<MonthlyCashFlowSummary> fetchMonthlySummary({
-    FinanceProvider? provider,
+  Future<FinanceTransaction> createManualTransaction({
+    required FinanceProvider provider,
+    FinanceProvider? toProvider,
+    required TransactionDirection direction,
+    required double amount,
+    required String currency,
+    required String merchantOrCounterparty,
+    required String category,
+    required DateTime occurredAt,
+    String? referenceNo,
   }) async {
+    final myr = convertToMyr(amount, currency);
     try {
-      final response = await _dio.get<Map<String, dynamic>>(
-        '/api/v1/analytics/summary',
-        queryParameters: {
-          if (provider != null) 'provider': provider.apiCode,
+      final response = await _dio.post<Map<String, dynamic>>(
+        '/api/v1/transactions',
+        data: {
+          'provider': provider.apiCode,
+          if (toProvider != null) 'toProvider': toProvider.apiCode,
+          'direction': direction.apiValue,
+          'amount': amount,
+          'currency': currency,
+          'merchantOrCounterparty': merchantOrCounterparty,
+          'category': category,
+          'occurredAt': occurredAt.toUtc().toIso8601String(),
+          if (referenceNo != null && referenceNo.isNotEmpty) 'referenceNo': referenceNo,
         },
       );
-      return MonthlyCashFlowSummary.fromJson(response.data!);
+      final txJson = response.data?['transaction'] as Map<String, dynamic>?;
+      if (txJson != null) {
+        return FinanceTransaction.fromJson(txJson);
+      }
     } catch (_) {
-      return _sampleSummary(provider: provider);
+      // Offline/demo fallback returns optimistic local entity
+    }
+
+    return FinanceTransaction(
+      id: 'local-${DateTime.now().microsecondsSinceEpoch}',
+      provider: provider,
+      direction: direction,
+      amount: amount,
+      currency: currency,
+      myrEquivalent: myr,
+      merchantOrCounterparty: merchantOrCounterparty,
+      category: direction == TransactionDirection.internalTransfer
+          ? 'Wallet Reload / Transfer'
+          : category,
+      sourceChannel: 'MANUAL',
+      occurredAt: occurredAt,
+      referenceNo: referenceNo,
+      transferLeg: direction == TransactionDirection.internalTransfer ? 'DEBIT' : null,
+    );
+  }
+
+  Future<void> updateTransaction(FinanceTransaction updated) async {
+    try {
+      await _dio.patch(
+        '/api/v1/transactions/${updated.id}',
+        data: {
+          'provider': updated.provider.apiCode,
+          'direction': updated.direction.apiValue,
+          'amount': updated.amount,
+          'currency': updated.currency,
+          'category': updated.category,
+          'merchantOrCounterparty': updated.merchantOrCounterparty,
+          'occurredAt': updated.occurredAt.toUtc().toIso8601String(),
+          if (updated.referenceNo != null) 'referenceNo': updated.referenceNo,
+        },
+      );
+    } catch (_) {
+      // Optimistic local state still updates cleanly when offline
+    }
+  }
+
+  Future<void> deleteTransaction(String transactionId) async {
+    try {
+      await _dio.delete('/api/v1/transactions/$transactionId');
+    } catch (_) {
+      // Optimistic local state still removes cleanly when offline
     }
   }
 
@@ -63,7 +128,7 @@ class TransactionRepository {
         data: {'category': category},
       );
     } catch (_) {
-      // Allow optimistic local UI updates when running offline/demo mode
+      // Optimistic local update handles offline/demo mode
     }
   }
 
@@ -84,13 +149,9 @@ class TransactionRepository {
     return response.data ?? {};
   }
 
-  List<FinanceTransaction> _sampleTransactions({
-    FinanceProvider? provider,
-    bool uncategorizedOnly = false,
-    String? search,
-  }) {
+  List<FinanceTransaction> _seedDemoTransactions() {
     final now = DateTime.now();
-    final all = [
+    return [
       FinanceTransaction(
         id: 'demo-1',
         provider: FinanceProvider.tng,
@@ -116,6 +177,21 @@ class TransactionRepository {
         sourceChannel: 'EMAIL',
         occurredAt: now.subtract(const Duration(hours: 5)),
         pairedTransactionId: 'demo-2b',
+        transferLeg: 'DEBIT',
+      ),
+      FinanceTransaction(
+        id: 'demo-2b',
+        provider: FinanceProvider.tng,
+        direction: TransactionDirection.internalTransfer,
+        amount: 100.00,
+        currency: 'MYR',
+        myrEquivalent: 100.00,
+        merchantOrCounterparty: 'Reload via FPX CIMB',
+        category: 'Wallet Reload / Transfer',
+        sourceChannel: 'ANDROID_PUSH',
+        occurredAt: now.subtract(const Duration(hours: 5)),
+        pairedTransactionId: 'demo-2',
+        transferLeg: 'CREDIT',
       ),
       FinanceTransaction(
         id: 'demo-3',
@@ -165,77 +241,19 @@ class TransactionRepository {
         sourceChannel: 'EMAIL',
         occurredAt: now.subtract(const Duration(days: 3)),
       ),
+      FinanceTransaction(
+        id: 'demo-7',
+        provider: FinanceProvider.cash,
+        direction: TransactionDirection.outflow,
+        amount: 12.00,
+        currency: 'MYR',
+        myrEquivalent: 12.00,
+        merchantOrCounterparty: 'NASI LEMAK VILLAGE PARK',
+        category: 'Food & Dining',
+        sourceChannel: 'MANUAL',
+        occurredAt: now.subtract(const Duration(days: 2)),
+      ),
     ];
-
-    return all.where((tx) {
-      if (provider != null && tx.provider != provider) return false;
-      if (uncategorizedOnly &&
-          (tx.category != 'Uncategorized' ||
-              tx.direction == TransactionDirection.internalTransfer)) {
-        return false;
-      }
-      if (search != null && search.trim().isNotEmpty) {
-        final q = search.toLowerCase();
-        if (!tx.merchantOrCounterparty.toLowerCase().contains(q) &&
-            !tx.category.toLowerCase().contains(q)) {
-          return false;
-        }
-      }
-      return true;
-    }).toList();
-  }
-
-  MonthlyCashFlowSummary _sampleSummary({FinanceProvider? provider}) {
-    final txs = _sampleTransactions(provider: provider);
-    double inflow = 0;
-    double outflow = 0;
-    double internalVol = 0;
-    int uncategorized = 0;
-    final catMap = <String, double>{};
-
-    for (final tx in txs) {
-      if (tx.direction == TransactionDirection.internalTransfer) {
-        internalVol += tx.myrEquivalent;
-        continue;
-      }
-      if (tx.category == 'Uncategorized') uncategorized++;
-      if (tx.direction == TransactionDirection.inflow) {
-        inflow += tx.myrEquivalent;
-      } else {
-        outflow += tx.myrEquivalent;
-        catMap[tx.category] = (catMap[tx.category] ?? 0) + tx.myrEquivalent;
-      }
-    }
-
-    final breakdown = catMap.entries
-        .map(
-          (e) => CategorySlice(
-            category: e.key,
-            amount: e.value,
-            percentage: outflow > 0 ? (e.value / outflow) * 100 : 0,
-          ),
-        )
-        .toList()
-      ..sort((a, b) => b.amount.compareTo(a.amount));
-
-    return MonthlyCashFlowSummary(
-      month: '2026-12',
-      totalInflow: inflow,
-      totalOutflow: outflow,
-      netCashFlow: inflow - outflow,
-      internalTransferVolume: internalVol,
-      uncategorizedCount: uncategorized,
-      categoryBreakdown: breakdown,
-      dailyTrend: const [
-        DailyCashFlowPoint(date: '2026-11-26', inflow: 0, outflow: 42),
-        DailyCashFlowPoint(date: '2026-11-27', inflow: 0, outflow: 85),
-        DailyCashFlowPoint(date: '2026-11-28', inflow: 5800, outflow: 64),
-        DailyCashFlowPoint(date: '2026-11-29', inflow: 0, outflow: 120),
-        DailyCashFlowPoint(date: '2026-11-30', inflow: 45, outflow: 68.5),
-        DailyCashFlowPoint(date: '2026-12-01', inflow: 0, outflow: 55.6),
-        DailyCashFlowPoint(date: '2026-12-02', inflow: 0, outflow: 14.5),
-      ],
-    );
   }
 }
 

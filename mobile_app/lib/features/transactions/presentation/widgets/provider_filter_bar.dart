@@ -20,7 +20,7 @@ class ProviderFilterBar extends ConsumerWidget {
           _FilterPill(
             label: 'All',
             isSelected: selected == null,
-            activeColor: Theme.of(context).colorScheme.primary,
+            activeColor: AppTheme.deepNavy,
             activeForeground: Colors.white,
             showLiveBadge: false,
             onTap: () => ref.read(selectedProviderFilterProvider.notifier).state = null,
@@ -32,7 +32,7 @@ class ProviderFilterBar extends ConsumerWidget {
               isSelected: selected == provider,
               activeColor: provider.brandColor,
               activeForeground: provider.foregroundColor,
-              showLiveBadge: true,
+              showLiveBadge: provider.isAutomatedChannel,
               onTap: () => ref.read(selectedProviderFilterProvider.notifier).state = provider,
             ),
             const SizedBox(width: 8),
@@ -67,13 +67,14 @@ class _FilterPill extends StatelessWidget {
       borderRadius: BorderRadius.circular(999),
       onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
+        duration: const Duration(milliseconds: 160),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
-          color: isSelected ? activeColor : theme.cardTheme.color,
+          color: isSelected ? activeColor : AppTheme.cardSurface,
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
-            color: isSelected ? activeColor : theme.dividerColor.withValues(alpha: 0.2),
+            color: isSelected ? activeColor : AppTheme.borderColor,
+            width: 1,
           ),
         ),
         child: Row(
@@ -93,8 +94,8 @@ class _FilterPill extends StatelessWidget {
             Text(
               label,
               style: theme.textTheme.labelLarge?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: isSelected ? activeForeground : theme.colorScheme.onSurface,
+                fontWeight: FontWeight.w700,
+                color: isSelected ? activeForeground : AppTheme.primaryText,
               ),
             ),
           ],

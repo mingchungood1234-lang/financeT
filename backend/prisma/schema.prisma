@@ -12,6 +12,7 @@ enum Provider {
   CIMB
   WISE
   HLB
+  CASH
 }
 
 enum TransactionDirection {
@@ -21,6 +22,7 @@ enum TransactionDirection {
 }
 
 enum SourceChannel {
+  MANUAL
   ANDROID_PUSH
   EMAIL
   IOS_SHARE
@@ -39,6 +41,7 @@ model User {
   createdAt                  DateTime      @default(now()) @map("created_at")
   accounts                   Account[]
   transactions               Transaction[]
+  budgets                    Budget[]
 
   @@map("users")
 }
@@ -60,23 +63,23 @@ model Account {
 }
 
 model Transaction {
-  id                    String               @id @default(uuid()) @db.Uuid
-  userId                String               @map("user_id") @db.Uuid
-  accountId             String               @map("account_id") @db.Uuid
-  provider              Provider
-  direction             TransactionDirection
-  amount                Decimal              @db.Decimal(14, 4)
-  currency              String               @default("MYR") @db.VarChar(3)
-  myrEquivalent         Decimal              @map("myr_equivalent") @db.Decimal(14, 4)
-  merchantOrCounterparty String              @map("merchant_or_counterparty")
-  category              String               @default("Uncategorized")
-  referenceNo           String?              @map("reference_no")
-  sourceChannel         SourceChannel        @map("source_channel")
-  fingerprintHash       String               @unique @map("fingerprint_hash")
-  pairedTransactionId   String?              @map("paired_transaction_id") @db.Uuid
-  rawPayload            Json                 @map("raw_payload")
-  occurredAt            DateTime             @map("occurred_at")
-  createdAt             DateTime             @default(now()) @map("created_at")
+  id                     String               @id @default(uuid()) @db.Uuid
+  userId                 String               @map("user_id") @db.Uuid
+  accountId              String               @map("account_id") @db.Uuid
+  provider               Provider
+  direction              TransactionDirection
+  amount                 Decimal              @db.Decimal(14, 4)
+  currency               String               @default("MYR") @db.VarChar(3)
+  myrEquivalent          Decimal              @map("myr_equivalent") @db.Decimal(14, 4)
+  merchantOrCounterparty String               @map("merchant_or_counterparty")
+  category               String               @default("Uncategorized")
+  referenceNo            String?              @map("reference_no")
+  sourceChannel          SourceChannel        @map("source_channel")
+  fingerprintHash        String               @unique @map("fingerprint_hash")
+  pairedTransactionId    String?              @map("paired_transaction_id") @db.Uuid
+  rawPayload             Json                 @map("raw_payload")
+  occurredAt             DateTime             @map("occurred_at")
+  createdAt              DateTime             @default(now()) @map("created_at")
 
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
   account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
@@ -86,4 +89,20 @@ model Transaction {
   @@index([userId, direction, occurredAt(sort: Desc)])
   @@index([userId, category])
   @@map("transactions")
+}
+
+model Budget {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  category     String
+  monthlyLimit Decimal  @map("monthly_limit") @db.Decimal(14, 4)
+  month        String   @db.VarChar(7)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, category, month])
+  @@index([userId, month])
+  @@map("budgets")
 }

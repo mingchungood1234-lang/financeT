@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../../../core/constants/providers.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../domain/transaction_model.dart';
+import 'quick_add_sheet.dart';
 
 class TransactionTile extends StatelessWidget {
   const TransactionTile({
@@ -21,13 +22,26 @@ class TransactionTile extends StatelessWidget {
     final timeStr = DateFormat('HH:mm').format(transaction.occurredAt);
     final isInflow = transaction.direction == TransactionDirection.inflow;
     final isTransfer = transaction.direction == TransactionDirection.internalTransfer;
+    final needsReview = transaction.category == 'Uncategorized' && !isTransfer;
 
-    final amountColor = isTransfer
-        ? AppTheme.transferBlue
-        : isInflow
-            ? AppTheme.inflowGreen
-            : theme.colorScheme.onSurface;
-    final sign = isTransfer ? '⇄ ' : (isInflow ? '+' : '-');
+    final Color badgeFg;
+    final Color badgeBg;
+    final String sign;
+
+    if (isTransfer) {
+      badgeFg = AppTheme.transferBlue;
+      badgeBg = AppTheme.transferBg;
+      sign = '⇄ ';
+    } else if (isInflow) {
+      badgeFg = AppTheme.inflowGreen;
+      badgeBg = AppTheme.inflowBg;
+      sign = '+';
+    } else {
+      badgeFg = AppTheme.outflowRed;
+      badgeBg = AppTheme.outflowBg;
+      sign = '-';
+    }
+
     final myrFmt = NumberFormat.currency(symbol: 'RM ', decimalDigits: 2);
 
     return Dismissible(
@@ -38,15 +52,15 @@ class TransactionTile extends StatelessWidget {
         if (chosen != null) {
           onRecategorize(chosen);
         }
-        return false; // Keep item in list after recategorizing
+        return false;
       },
       background: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.only(right: 20),
         margin: const EdgeInsets.symmetric(vertical: 4),
         decoration: BoxDecoration(
-          color: theme.colorScheme.primary,
-          borderRadius: BorderRadius.circular(16),
+          color: AppTheme.calmTeal,
+          borderRadius: BorderRadius.circular(18),
         ),
         child: const Row(
           mainAxisSize: MainAxisSize.min,
@@ -55,7 +69,7 @@ class TransactionTile extends StatelessWidget {
             SizedBox(width: 6),
             Text(
               'Recategorize',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
             ),
           ],
         ),
@@ -65,12 +79,10 @@ class TransactionTile extends StatelessWidget {
         child: ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
           leading: CircleAvatar(
-            backgroundColor: transaction.provider.brandColor.withValues(alpha: 0.14),
+            backgroundColor: needsReview ? AppTheme.warningBg : badgeBg,
             child: Icon(
               AppCategories.iconFor(transaction.category),
-              color: transaction.provider == FinanceProvider.wise
-                  ? const Color(0xFF163300)
-                  : transaction.provider.brandColor,
+              color: needsReview ? AppTheme.warningAmber : badgeFg,
               size: 20,
             ),
           ),
@@ -78,11 +90,17 @@ class TransactionTile extends StatelessWidget {
             transaction.merchantOrCounterparty,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: AppTheme.primaryText,
+            ),
           ),
           subtitle: Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Row(
+            padding: const EdgeInsets.only(top: 5),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -94,24 +112,41 @@ class TransactionTile extends StatelessWidget {
                     transaction.provider.apiCode,
                     style: TextStyle(
                       fontSize: 10,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w800,
                       color: transaction.provider.foregroundColor,
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    '${transaction.category} • $timeStr',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: transaction.category == 'Uncategorized'
-                          ? AppTheme.warningAmber
-                          : theme.colorScheme.onSurfaceVariant,
+                if (needsReview)
+                  GestureDetector(
+                    onTap: () async {
+                      final chosen = await _showCategoryPicker(context, transaction.category);
+                      if (chosen != null) onRecategorize(chosen);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: AppTheme.warningBg,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: AppTheme.warningAmber.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: const Text(
+                        'Needs Review',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.warningAmber,
+                        ),
+                      ),
                     ),
+                  )
+                else
+                  Text(
+                    '${transaction.category} • $timeStr',
+                    style: theme.textTheme.bodySmall?.copyWith(color: AppTheme.secondaryText),
                   ),
-                ),
               ],
             ),
           ),
@@ -119,32 +154,35 @@ class TransactionTile extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text(
-                '$sign${myrFmt.format(transaction.myrEquivalent)}',
-                style: AppTheme.tabularNumber(
-                  theme.textTheme.titleSmall?.copyWith(
-                    color: amountColor,
-                    fontWeight: FontWeight.w700,
-                  ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  borderRadius: BorderRadius.circular(8),
                 ),
-              ),
-              if (transaction.currency != 'MYR')
-                Text(
-                  '${transaction.currency} ${transaction.amount.toStringAsFixed(2)}',
+                child: Text(
+                  '$sign${myrFmt.format(transaction.myrEquivalent)}',
                   style: AppTheme.tabularNumber(
-                    theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                    theme.textTheme.titleSmall?.copyWith(
+                      color: badgeFg,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                 ),
+              ),
+              if (transaction.currency != 'MYR') ...[
+                const SizedBox(height: 2),
+                Text(
+                  '${transaction.currency} ${transaction.amount.toStringAsFixed(2)}',
+                  style: AppTheme.tabularNumber(
+                    theme.textTheme.labelSmall?.copyWith(color: AppTheme.secondaryText),
+                  ),
+                ),
+              ],
             ],
           ),
-          onTap: () async {
-            final chosen = await _showCategoryPicker(context, transaction.category);
-            if (chosen != null) {
-              onRecategorize(chosen);
-            }
-          },
+          // Tap opens full Edit / Delete sheet with automatic balance recalculation
+          onTap: () => QuickAddTransactionSheet.show(context, existing: transaction),
         ),
       ),
     );
@@ -161,15 +199,17 @@ class TransactionTile extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             children: [
               Text(
-                'Recategorize Transaction',
-                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                '1-Tap Recategorize',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               for (final cat in AppCategories.all)
                 ListTile(
-                  leading: Icon(AppCategories.iconFor(cat)),
+                  leading: Icon(AppCategories.iconFor(cat), color: AppTheme.deepNavy),
                   title: Text(cat),
-                  trailing: cat == current ? const Icon(Icons.check_circle_rounded) : null,
+                  trailing: cat == current
+                      ? const Icon(Icons.check_circle_rounded, color: AppTheme.calmTeal)
+                      : null,
                   onTap: () => Navigator.pop(ctx, cat),
                 ),
             ],

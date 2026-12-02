@@ -3,6 +3,7 @@ import { prisma } from '../db/prisma.js';
 import type { IngestContext, ParsedTransaction } from '../types/domain.js';
 import { categorizeTransaction } from '../utils/categorizer.js';
 import { convertToMyr, normalizeCurrency } from '../utils/fx.js';
+import { recalculateAccountBalance } from './balance.service.js';
 import {
   computeTransactionFingerprint,
   findTransferPairCandidate,
@@ -113,37 +114,61 @@ export async function ingestParsedTransaction(
     ? 'Wallet Reload / Transfer'
     : (parsed.category ?? categorizeTransaction(parsed.merchantOrCounterparty, effectiveDirection));
 
-  const created = await prisma.transaction.create({
-    data: {
-      userId: ctx.userId,
-      accountId: account.id,
-      provider: parsed.provider,
-      direction: effectiveDirection,
-      amount: new Prisma.Decimal(parsed.amount.toFixed(4)),
-      currency,
-      myrEquivalent: new Prisma.Decimal(myrEquivalent.toFixed(4)),
-      merchantOrCounterparty: parsed.merchantOrCounterparty,
-      category: effectiveCategory,
-      referenceNo: parsed.referenceNo ?? null,
-      sourceChannel: ctx.sourceChannel,
-      fingerprintHash,
-      pairedTransactionId: pairMatch?.id ?? null,
-      rawPayload: ctx.rawPayload as Prisma.InputJsonValue,
-      occurredAt: parsed.occurredAt,
-    },
-  });
+  const enrichedPayload: Record<string, unknown> = {
+    ...ctx.rawPayload,
+    originalDirection: parsed.direction,
+    ...(pairMatch
+      ? { transferLeg: parsed.direction === 'OUTFLOW' ? 'DEBIT' : 'CREDIT' }
+      : {}),
+  };
 
-  // Update the paired counterpart to INTERNAL_TRANSFER as well
-  if (pairMatch) {
-    await prisma.transaction.update({
-      where: { id: pairMatch.id },
+  const created = await prisma.$transaction(async (tx) => {
+    const newTx = await tx.transaction.create({
       data: {
-        direction: 'INTERNAL_TRANSFER',
-        category: 'Wallet Reload / Transfer',
-        pairedTransactionId: created.id,
+        userId: ctx.userId,
+        accountId: account.id,
+        provider: parsed.provider,
+        direction: effectiveDirection,
+        amount: new Prisma.Decimal(parsed.amount.toFixed(4)),
+        currency,
+        myrEquivalent: new Prisma.Decimal(myrEquivalent.toFixed(4)),
+        merchantOrCounterparty: parsed.merchantOrCounterparty,
+        category: effectiveCategory,
+        referenceNo: parsed.referenceNo ?? null,
+        sourceChannel: ctx.sourceChannel,
+        fingerprintHash,
+        pairedTransactionId: pairMatch?.id ?? null,
+        rawPayload: enrichedPayload as Prisma.InputJsonValue,
+        occurredAt: parsed.occurredAt,
       },
     });
 
+    if (pairMatch) {
+      const counterpart = await tx.transaction.findUnique({ where: { id: pairMatch.id } });
+      if (counterpart) {
+        const counterpartPayload = {
+          ...((counterpart.rawPayload as Record<string, unknown>) ?? {}),
+          originalDirection: counterpart.direction,
+          transferLeg: counterpart.direction === 'OUTFLOW' ? 'DEBIT' : 'CREDIT',
+        };
+        await tx.transaction.update({
+          where: { id: pairMatch.id },
+          data: {
+            direction: 'INTERNAL_TRANSFER',
+            category: 'Wallet Reload / Transfer',
+            pairedTransactionId: newTx.id,
+            rawPayload: counterpartPayload as Prisma.InputJsonValue,
+          },
+        });
+        await recalculateAccountBalance(counterpart.accountId, tx);
+      }
+    }
+
+    await recalculateAccountBalance(account.id, tx);
+    return newTx;
+  });
+
+  if (pairMatch) {
     return {
       status: 'PAIRED_INTERNAL_TRANSFER',
       transactionId: created.id,

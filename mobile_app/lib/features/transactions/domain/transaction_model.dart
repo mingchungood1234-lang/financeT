@@ -30,6 +30,7 @@ class FinanceTransaction {
     required this.occurredAt,
     this.referenceNo,
     this.pairedTransactionId,
+    this.transferLeg,
   });
 
   final String id;
@@ -44,25 +45,33 @@ class FinanceTransaction {
   final DateTime occurredAt;
   final String? referenceNo;
   final String? pairedTransactionId;
+  final String? transferLeg; // 'DEBIT' or 'CREDIT' for balance calculation
 
   FinanceTransaction copyWith({
+    FinanceProvider? provider,
+    TransactionDirection? direction,
+    double? amount,
+    String? currency,
+    double? myrEquivalent,
     String? category,
     String? merchantOrCounterparty,
-    TransactionDirection? direction,
+    DateTime? occurredAt,
+    String? referenceNo,
   }) {
     return FinanceTransaction(
       id: id,
-      provider: provider,
+      provider: provider ?? this.provider,
       direction: direction ?? this.direction,
-      amount: amount,
-      currency: currency,
-      myrEquivalent: myrEquivalent,
+      amount: amount ?? this.amount,
+      currency: currency ?? this.currency,
+      myrEquivalent: myrEquivalent ?? this.myrEquivalent,
       merchantOrCounterparty: merchantOrCounterparty ?? this.merchantOrCounterparty,
       category: category ?? this.category,
       sourceChannel: sourceChannel,
-      occurredAt: occurredAt,
-      referenceNo: referenceNo,
+      occurredAt: occurredAt ?? this.occurredAt,
+      referenceNo: referenceNo ?? this.referenceNo,
       pairedTransactionId: pairedTransactionId,
+      transferLeg: transferLeg,
     );
   }
 
@@ -124,6 +133,31 @@ class DailyCashFlowPoint {
   }
 }
 
+class ProviderBalance {
+  const ProviderBalance({
+    required this.provider,
+    required this.balance,
+    required this.transactionCount,
+    this.lastSyncedAt,
+  });
+
+  final FinanceProvider provider;
+  final double balance;
+  final int transactionCount;
+  final DateTime? lastSyncedAt;
+
+  factory ProviderBalance.fromJson(Map<String, dynamic> json) {
+    return ProviderBalance(
+      provider: FinanceProvider.fromCode(json['provider'] as String),
+      balance: ((json['balance'] ?? json['currentBalance'] ?? 0) as num).toDouble(),
+      transactionCount: ((json['transactionCount'] ?? 0) as num).toInt(),
+      lastSyncedAt: json['lastSyncedAt'] != null
+          ? DateTime.tryParse(json['lastSyncedAt'] as String)
+          : null,
+    );
+  }
+}
+
 class MonthlyCashFlowSummary {
   const MonthlyCashFlowSummary({
     required this.month,
@@ -134,6 +168,7 @@ class MonthlyCashFlowSummary {
     required this.uncategorizedCount,
     required this.categoryBreakdown,
     required this.dailyTrend,
+    required this.providerBalances,
   });
 
   final String month;
@@ -144,6 +179,7 @@ class MonthlyCashFlowSummary {
   final int uncategorizedCount;
   final List<CategorySlice> categoryBreakdown;
   final List<DailyCashFlowPoint> dailyTrend;
+  final List<ProviderBalance> providerBalances;
 
   factory MonthlyCashFlowSummary.fromJson(Map<String, dynamic> json) {
     return MonthlyCashFlowSummary(
@@ -158,6 +194,9 @@ class MonthlyCashFlowSummary {
           .toList(),
       dailyTrend: (json['dailyTrend'] as List<dynamic>)
           .map((e) => DailyCashFlowPoint.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      providerBalances: (json['providerBalances'] as List<dynamic>? ?? [])
+          .map((e) => ProviderBalance.fromJson(e as Map<String, dynamic>))
           .toList(),
     );
   }

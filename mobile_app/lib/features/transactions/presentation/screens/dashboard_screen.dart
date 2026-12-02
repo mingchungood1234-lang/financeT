@@ -5,7 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/theme/app_theme.dart';
-import '../../data/transaction_repository.dart';
+import '../../../budgets/presentation/widgets/budget_overview_card.dart';
 import '../../domain/transaction_model.dart';
 import '../providers/transaction_providers.dart';
 import '../widgets/net_cash_flow_card.dart';
@@ -26,28 +26,27 @@ class DashboardScreen extends ConsumerWidget {
         title: const Text('FinanceT'),
         actions: [
           IconButton(
-            tooltip: 'Import Statement',
+            tooltip: 'Import PDF / CSV Statement',
             icon: const Icon(Icons.upload_file_rounded),
             onPressed: () => context.push('/statements'),
           ),
           IconButton(
-            tooltip: 'Setup & Sync Wizard',
+            tooltip: 'Sync & Setup Wizard',
             icon: const Icon(Icons.tune_rounded),
             onPressed: () => context.go('/setup'),
           ),
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: () async {
-          ref.invalidate(monthlySummaryProvider);
-          ref.invalidate(transactionsProvider);
-        },
+        color: AppTheme.calmTeal,
+        onRefresh: () => ref.read(ledgerProvider.notifier).refresh(),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
           children: [
+            // 1. Deep Navy Hero Cash Flow Card
             summaryAsync.when(
               data: (summary) => NetCashFlowCard(summary: summary),
-              loading: () => const _CardSkeleton(height: 180),
+              loading: () => const _CardSkeleton(height: 185),
               error: (e, _) => Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
@@ -55,15 +54,24 @@ class DashboardScreen extends ConsumerWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 16),
-            const ProviderFilterBar(),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
 
-            // Uncategorized Review Callout
+            // 2. Live Recalculated Account Balances Strip (TNG, CIMB, Wise, HLB, Cash)
+            summaryAsync.whenOrNull(
+                  data: (summary) => _AccountBalancesStrip(balances: summary.providerBalances),
+                ) ??
+                const SizedBox.shrink(),
+            const SizedBox(height: 14),
+
+            // 3. Provider Filter Pills
+            const ProviderFilterBar(),
+            const SizedBox(height: 14),
+
+            // 4. Needs Review Callout (Unlabeled DuitNow Transfers)
             summaryAsync.whenOrNull(
                   data: (summary) => summary.uncategorizedCount > 0
                       ? Padding(
-                          padding: const EdgeInsets.only(bottom: 16),
+                          padding: const EdgeInsets.only(bottom: 14),
                           child: InkWell(
                             borderRadius: BorderRadius.circular(16),
                             onTap: () {
@@ -73,10 +81,10 @@ class DashboardScreen extends ConsumerWidget {
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                               decoration: BoxDecoration(
-                                color: AppTheme.warningAmber.withValues(alpha: 0.14),
+                                color: AppTheme.warningBg,
                                 borderRadius: BorderRadius.circular(16),
                                 border: Border.all(
-                                  color: AppTheme.warningAmber.withValues(alpha: 0.4),
+                                  color: AppTheme.warningAmber.withValues(alpha: 0.45),
                                 ),
                               ),
                               child: Row(
@@ -86,13 +94,15 @@ class DashboardScreen extends ConsumerWidget {
                                   const SizedBox(width: 10),
                                   Expanded(
                                     child: Text(
-                                      '${summary.uncategorizedCount} unlabeled DuitNow transfer(s) ready for review',
+                                      '${summary.uncategorizedCount} unlabeled transfer(s) need 1-tap review',
                                       style: theme.textTheme.bodyMedium?.copyWith(
-                                        fontWeight: FontWeight.w600,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppTheme.deepNavy,
                                       ),
                                     ),
                                   ),
-                                  const Icon(Icons.chevron_right_rounded),
+                                  const Icon(Icons.chevron_right_rounded,
+                                      color: AppTheme.warningAmber),
                                 ],
                               ),
                             ),
@@ -102,28 +112,33 @@ class DashboardScreen extends ConsumerWidget {
                 ) ??
                 const SizedBox.shrink(),
 
-            // Interactive Cash-Flow Trend Chart
+            // 5. Interactive Cash-Flow Trend Chart
             summaryAsync.when(
               data: (summary) => _CashFlowTrendCard(points: summary.dailyTrend),
               loading: () => const _CardSkeleton(height: 200),
               error: (_, __) => const SizedBox.shrink(),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
 
-            // Category Breakdown Donut Chart
+            // 6. Monthly Category Budgets Card
+            const BudgetOverviewCard(),
+            const SizedBox(height: 14),
+
+            // 7. Category Breakdown Donut Chart
             summaryAsync.when(
               data: (summary) => _CategoryDonutCard(slices: summary.categoryBreakdown),
-              loading: () => const _CardSkeleton(height: 200),
+              loading: () => const _CardSkeleton(height: 190),
               error: (_, __) => const SizedBox.shrink(),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 18),
 
+            // 8. Recent Transactions
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'Recent Transactions',
-                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                  'Recent Activity',
+                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
                 ),
                 TextButton(
                   onPressed: () => context.go('/transactions'),
@@ -131,6 +146,7 @@ class DashboardScreen extends ConsumerWidget {
                 ),
               ],
             ),
+            const SizedBox(height: 4),
             txAsync.when(
               data: (items) {
                 if (items.isEmpty) {
@@ -146,14 +162,8 @@ class DashboardScreen extends ConsumerWidget {
                     for (final tx in items.take(6))
                       TransactionTile(
                         transaction: tx,
-                        onRecategorize: (newCat) async {
-                          ref.read(localCategoryOverridesProvider.notifier).update(
-                                (state) => {...state, tx.id: newCat},
-                              );
-                          await ref
-                              .read(transactionRepositoryProvider)
-                              .recategorize(transactionId: tx.id, category: newCat);
-                        },
+                        onRecategorize: (newCat) =>
+                            ref.read(ledgerProvider.notifier).recategorize(tx.id, newCat),
                       ),
                   ],
                 );
@@ -163,6 +173,81 @@ class DashboardScreen extends ConsumerWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _AccountBalancesStrip extends StatelessWidget {
+  const _AccountBalancesStrip({required this.balances});
+
+  final List<ProviderBalance> balances;
+
+  @override
+  Widget build(BuildContext context) {
+    if (balances.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final fmt = NumberFormat.currency(symbol: 'RM ', decimalDigits: 2);
+
+    return SizedBox(
+      height: 82,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: balances.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 10),
+        itemBuilder: (context, index) {
+          final item = balances[index];
+          return Container(
+            width: 148,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppTheme.cardSurface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppTheme.borderColor),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 9,
+                      height: 9,
+                      decoration: BoxDecoration(
+                        color: item.provider.brandColor,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        item.provider.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: AppTheme.secondaryText,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  fmt.format(item.balance),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTheme.tabularNumber(
+                    theme.textTheme.titleSmall?.copyWith(
+                      color: AppTheme.primaryText,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -189,16 +274,43 @@ class _CashFlowTrendCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              '7-Day Spend Trend (MYR)',
-              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '7-Day Spend Trend (MYR)',
+                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppTheme.calmTealSoft,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Text(
+                    'Outflow',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.calmTeal,
+                    ),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 14),
             SizedBox(
-              height: 150,
+              height: 148,
               child: LineChart(
                 LineChartData(
-                  gridData: const FlGridData(show: false),
+                  gridData: FlGridData(
+                    show: true,
+                    drawVerticalLine: false,
+                    getDrawingHorizontalLine: (_) => const FlLine(
+                      color: AppTheme.borderColor,
+                      strokeWidth: 1,
+                    ),
+                  ),
                   borderData: FlBorderData(show: false),
                   titlesData: FlTitlesData(
                     topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
@@ -213,7 +325,9 @@ class _CashFlowTrendCard extends StatelessWidget {
                           if (idx < 0 || idx >= points.length) return const SizedBox.shrink();
                           return Text(
                             points[idx].date.substring(8),
-                            style: theme.textTheme.labelSmall,
+                            style: AppTheme.tabularNumber(
+                              theme.textTheme.labelSmall?.copyWith(color: AppTheme.secondaryText),
+                            ),
                           );
                         },
                       ),
@@ -223,12 +337,12 @@ class _CashFlowTrendCard extends StatelessWidget {
                     LineChartBarData(
                       spots: outflowSpots,
                       isCurved: true,
-                      color: theme.colorScheme.primary,
+                      color: AppTheme.calmTeal,
                       barWidth: 3,
                       dotData: const FlDotData(show: true),
                       belowBarData: BarAreaData(
                         show: true,
-                        color: theme.colorScheme.primary.withValues(alpha: 0.14),
+                        color: AppTheme.calmTeal.withValues(alpha: 0.14),
                       ),
                     ),
                   ],
@@ -248,12 +362,12 @@ class _CategoryDonutCard extends StatelessWidget {
   final List<CategorySlice> slices;
 
   static const _palette = [
-    Color(0xFF0F62FE),
-    Color(0xFF10B981),
-    Color(0xFFF59E0B),
-    Color(0xFF8B5CF6),
-    Color(0xFFEC4899),
-    Color(0xFF06B6D4),
+    AppTheme.calmTeal,
+    AppTheme.deepNavy,
+    AppTheme.transferBlue,
+    AppTheme.warningAmber,
+    AppTheme.outflowRed,
+    AppTheme.inflowGreen,
   ];
 
   @override
@@ -270,24 +384,24 @@ class _CategoryDonutCard extends StatelessWidget {
           children: [
             Text(
               'Category Breakdown',
-              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 12),
             Row(
               children: [
                 SizedBox(
-                  width: 124,
-                  height: 124,
+                  width: 120,
+                  height: 120,
                   child: PieChart(
                     PieChartData(
-                      centerSpaceRadius: 34,
+                      centerSpaceRadius: 32,
                       sectionsSpace: 2,
                       sections: [
                         for (var i = 0; i < slices.length; i++)
                           PieChartSectionData(
                             value: slices[i].amount,
                             color: _palette[i % _palette.length],
-                            radius: 24,
+                            radius: 22,
                             showTitle: false,
                           ),
                       ],
@@ -317,13 +431,19 @@ class _CategoryDonutCard extends StatelessWidget {
                                   slices[i].category,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: AppTheme.primaryText,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
                               Text(
                                 fmt.format(slices[i].amount),
                                 style: AppTheme.tabularNumber(
-                                  theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
+                                  theme.textTheme.bodySmall?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                    color: AppTheme.primaryText,
+                                  ),
                                 ),
                               ),
                             ],
@@ -350,8 +470,8 @@ class _CardSkeleton extends StatelessWidget {
     return Container(
       height: height,
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
-        borderRadius: BorderRadius.circular(20),
+        color: AppTheme.borderColor.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(18),
       ),
     );
   }

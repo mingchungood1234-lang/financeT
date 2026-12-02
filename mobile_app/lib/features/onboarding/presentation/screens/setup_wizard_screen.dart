@@ -48,19 +48,20 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
     required String alias,
     required String filterQuery,
   }) async {
-    // Copy forwarding email alias to clipboard immediately
     await Clipboard.setData(ClipboardData(text: alias));
     setState(() => _showDesktopSiteBanner = true);
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          duration: const Duration(seconds: 5),
+          duration: const Duration(seconds: 6),
+          backgroundColor: AppTheme.deepNavy,
           content: Text(
             'Copied $alias! Opening $providerLabel — tap "Request Desktop Website" in your browser to see Forwarding settings.',
           ),
           action: SnackBarAction(
             label: 'Copy Filter',
+            textColor: AppTheme.calmTealSoft,
             onPressed: () {
               Clipboard.setData(ClipboardData(text: filterQuery));
             },
@@ -109,7 +110,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Sync & Setup Wizard'),
+        title: const Text('2-Min Sync Setup'),
         actions: [
           IconButton(
             tooltip: 'Refresh Status',
@@ -122,7 +123,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
         children: [
           // 1. Live Email Forwarding Verification Status Card
           Card(
@@ -141,21 +142,20 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                       Expanded(
                         child: Text(
                           'Auto-Forwarding Email Sync',
-                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
                         ),
                       ),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(
-                          color: (verified ? AppTheme.inflowGreen : AppTheme.warningAmber)
-                              .withValues(alpha: 0.16),
+                          color: verified ? AppTheme.inflowBg : AppTheme.warningBg,
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
                           verified ? 'Forwarding Connected' : 'Waiting for Gmail...',
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: verified ? AppTheme.inflowGreen : AppTheme.warningAmber,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
                       ),
@@ -167,24 +167,27 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: theme.colorScheme.primary.withValues(alpha: 0.08),
+                      color: AppTheme.calmTealSoft.withValues(alpha: 0.45),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                        color: theme.colorScheme.primary.withValues(
-                          alpha: _showDesktopSiteBanner ? 0.6 : 0.2,
+                        color: AppTheme.calmTeal.withValues(
+                          alpha: _showDesktopSiteBanner ? 0.8 : 0.35,
                         ),
                       ),
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(Icons.desktop_windows_rounded,
-                            size: 18, color: theme.colorScheme.primary),
+                        const Icon(Icons.desktop_windows_rounded,
+                            size: 18, color: AppTheme.calmTeal),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             'Mobile tip: When Gmail/Outlook opens in your browser, tap the browser menu and enable "Request Desktop Website" to reveal Forwarding settings.',
-                            style: theme.textTheme.bodySmall,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: AppTheme.deepNavy,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
                       ],
@@ -192,7 +195,6 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                   ),
                   const SizedBox(height: 12),
 
-                  // Copyable Alias & Pre-Built Bank Filter Query
                   _CopyBox(
                     label: 'Your Unique Forwarding Email',
                     value: alias,
@@ -245,7 +247,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                             alias: alias,
                             filterQuery: filterQuery,
                           ),
-                          child: const Text('Outlook Settings'),
+                          child: const Text('Outlook Forwarding'),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -266,7 +268,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
           // 2. Android Real-Time Notification Access + Battery Optimization Card
           if (isAndroid) ...[
@@ -278,13 +280,13 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.notifications_active_rounded),
+                        const Icon(Icons.notifications_active_rounded, color: AppTheme.calmTeal),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
                             'Android Real-Time Listener',
                             style:
-                                theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                                theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
                           ),
                         ),
                         Icon(
@@ -297,14 +299,12 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                     Text(
                       'Captures TNG, CIMB OCTO, HLB Connect, and Wise alerts in real time. '
                       'Only those 4 package names are inspected; all other notifications are ignored.',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
+                      style: theme.textTheme.bodySmall?.copyWith(color: AppTheme.secondaryText),
                     ),
                     const SizedBox(height: 12),
                     SizedBox(
                       width: double.infinity,
-                      child: FilledButton.tonalIcon(
+                      child: FilledButton.icon(
                         icon: const Icon(Icons.settings_applications_rounded),
                         label: Text(
                           _notifAccessGranted
@@ -339,7 +339,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
           ],
 
           // 3. iOS & Cross-Platform Reconciliation Dropzone
@@ -351,12 +351,12 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.ios_share_rounded),
+                      const Icon(Icons.ios_share_rounded, color: AppTheme.calmTeal),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
                           'Monthly PDF / CSV Reconciliation',
-                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
                         ),
                       ),
                     ],
@@ -365,14 +365,12 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                   Text(
                     'Share TNG QR receipt screenshots or monthly PDF statements from TNG, HLB, CIMB, and Wise '
                     'via the Share Sheet, or upload directly below without creating duplicates.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(color: AppTheme.secondaryText),
                   ),
                   const SizedBox(height: 12),
                   SizedBox(
                     width: double.infinity,
-                    child: FilledButton.tonalIcon(
+                    child: OutlinedButton.icon(
                       icon: const Icon(Icons.upload_file_rounded),
                       label: const Text('Open Statement Reconciliation Dropzone'),
                       onPressed: () => context.push('/statements'),
@@ -382,7 +380,7 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
           // 4. 1-Tap Bank / Wallet App Launchers
           Card(
@@ -393,21 +391,19 @@ class _SetupWizardScreenState extends ConsumerState<SetupWizardScreen> {
                 children: [
                   Text(
                     '1-Tap Bank & Wallet Launchers',
-                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     'Open each app to verify your registered email address and push alert settings.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(color: AppTheme.secondaryText),
                   ),
                   const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      for (final provider in FinanceProvider.values)
+                      for (final provider in FinanceProvider.automatedProviders)
                         ActionChip(
                           avatar: CircleAvatar(
                             backgroundColor: provider.brandColor,
@@ -445,8 +441,9 @@ class _CopyBox extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        color: AppTheme.canvasBackground,
         borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.borderColor),
       ),
       child: Row(
         children: [
@@ -456,16 +453,15 @@ class _CopyBox extends StatelessWidget {
               children: [
                 Text(
                   label,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
+                  style: theme.textTheme.labelSmall?.copyWith(color: AppTheme.secondaryText),
                 ),
                 const SizedBox(height: 2),
                 SelectableText(
                   value,
                   style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                     fontFamily: 'monospace',
+                    color: AppTheme.primaryText,
                   ),
                 ),
               ],
@@ -473,7 +469,7 @@ class _CopyBox extends StatelessWidget {
           ),
           IconButton(
             tooltip: 'Copy',
-            icon: const Icon(Icons.copy_rounded, size: 18),
+            icon: const Icon(Icons.copy_rounded, size: 18, color: AppTheme.calmTeal),
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: value));
               onCopied();

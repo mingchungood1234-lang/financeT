@@ -1,5 +1,5 @@
 import { prisma } from '../db/prisma.js';
-import type { Provider } from '../types/domain.js';
+import { ALL_PROVIDERS, type Provider } from '../types/domain.js';
 
 export interface MonthlySummary {
   month: string;
@@ -13,6 +13,7 @@ export interface MonthlySummary {
   dailyTrend: Array<{ date: string; inflow: number; outflow: number }>;
   providerBalances: Array<{
     provider: Provider;
+    balance: number;
     lastSyncedAt: string | null;
     transactionCount: number;
   }>;
@@ -94,14 +95,15 @@ export async function getMonthlySummary(params: {
     }))
     .sort((a, b) => a.date.localeCompare(b.date));
 
-  const providers: Provider[] = ['TNG', 'CIMB', 'WISE', 'HLB'];
-  const providerBalances = providers.map((provider) => {
+  const providerBalances = ALL_PROVIDERS.map((provider) => {
     const matchingAccounts = accounts.filter((a) => a.provider === provider);
     const latestSync = matchingAccounts
       .map((a) => a.lastSyncedAt?.getTime() ?? 0)
       .reduce((max, cur) => Math.max(max, cur), 0);
+    const balance = matchingAccounts.reduce((sum, a) => sum + Number(a.currentBalance), 0);
     return {
       provider,
+      balance: Number(balance.toFixed(2)),
       lastSyncedAt: latestSync > 0 ? new Date(latestSync).toISOString() : null,
       transactionCount: providerCounts.get(provider) ?? 0,
     };

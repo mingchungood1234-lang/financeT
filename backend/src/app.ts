@@ -1,6 +1,7 @@
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { budgetsRoutes } from './routes/budgets.routes.js';
 import { ingestRoutes } from './routes/ingest.routes.js';
 import { onboardingRoutes } from './routes/onboarding.routes.js';
 import { transactionsRoutes } from './routes/transactions.routes.js';
@@ -32,6 +33,7 @@ export function buildApp(): FastifyInstance {
   app.register(onboardingRoutes);
   app.register(ingestRoutes);
   app.register(transactionsRoutes);
+  app.register(budgetsRoutes);
 
   return app;
 }
