@@ -1,0 +1,200 @@
+name: Build iOS IPA (FinanceT)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Build mode (unsigned for Sideloadly/AltStore, signed for Ad-Hoc/TestFlight)'
+        required: true
+        default: 'unsigned'
+        type: choice
+        options:
+          - unsigned
+          - signed
+      export_method:
+        description: 'Signing export method (only used when build_type=signed)'
+        required: false
+        default: 'ad-hoc'
+        type: choice
+        options:
+          - ad-hoc
+          - app-store-connect
+          - development
+      api_base_url:
+        description: 'Backend API Base URL baked into the IPA'
+        required: false
+        default: 'https://api.yourdomain.com'
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-ios-ipa:
+    name: Build Flutter iOS IPA
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    defaults:
+      run:
+        working-directory: mobile_app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Verify Xcode & Flutter environment
+        run: |
+          xcodebuild -version
+          flutter --version
+
+      - name: Bootstrap Xcode project if missing (Windows-authored repo support)
+        run: |
+          if [ ! -d "ios/Runner.xcodeproj" ]; then
+            echo "Runner.xcodeproj not found — bootstrapping Flutter iOS skeleton while preserving custom configs..."
+            mkdir -p /tmp/financet_ios_backup
+            [ -f "ios/Runner/Info.plist" ] && cp ios/Runner/Info.plist /tmp/financet_ios_backup/Info.plist
+            [ -f "ios/Runner/Runner.entitlements" ] && cp ios/Runner/Runner.entitlements /tmp/financet_ios_backup/Runner.entitlements
+            [ -d "ios/ShareExtension" ] && cp -R ios/ShareExtension /tmp/financet_ios_backup/ShareExtension
+
+            flutter create --platforms=ios --org com.financet --project-name financet_app .
+
+            # Restore custom entitlements & ShareExtension
+            [ -f "/tmp/financet_ios_backup/Runner.entitlements" ] && cp /tmp/financet_ios_backup/Runner.entitlements ios/Runner/Runner.entitlements
+            [ -d "/tmp/financet_ios_backup/ShareExtension" ] && cp -R /tmp/financet_ios_backup/ShareExtension ios/
+
+            # Merge custom URL schemes and AppGroupId into generated Info.plist via PlistBuddy
+            /usr/libexec/PlistBuddy -c "Add :AppGroupId string group.com.financet.app" ios/Runner/Info.plist || true
+            /usr/libexec/PlistBuddy -c "Add :LSApplicationQueriesSchemes array" ios/Runner/Info.plist || true
+            for scheme in tngd cimbocto hlbconnect wise googlegmail ms-outlook message; do
+              /usr/libexec/PlistBuddy -c "Add :LSApplicationQueriesSchemes: string $scheme" ios/Runner/Info.plist || true
+            done
+          fi
+
+      - name: Install Flutter packages
+        run: flutter pub get
+
+      - name: Install CocoaPods dependencies
+        run: |
+          if [ -f "ios/Podfile" ]; then
+            cd ios
+            pod install --repo-update
+          fi
+
+      # ------------------------------------------------------------------
+      # PATH A: UNSIGNED IPA (No Apple Developer account / certificates)
+      # Ideal for AltStore, SideStore, Sideloadly, TrollStore, or ESign
+      # ------------------------------------------------------------------
+      - name: Build Unsigned iOS Release (.app)
+        if: ${{ (github.event.inputs.build_type || 'unsigned') == 'unsigned' }}
+        run: |
+          flutter build ios --release --no-codesign \
+            --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'https://api.yourdomain.com' }}
+
+      - name: Package Unsigned .ipa
+        if: ${{ (github.event.inputs.build_type || 'unsigned') == 'unsigned' }}
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/Runner.app
+          cd build/ipa
+          zip -r -9 FinanceT-unsigned.ipa Payload
+          ls -lh FinanceT-unsigned.ipa
+
+      - name: Upload Unsigned IPA Artifact
+        if: ${{ (github.event.inputs.build_type || 'unsigned') == 'unsigned' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: FinanceT-iOS-Unsigned-IPA
+          path: mobile_app/build/ipa/FinanceT-unsigned.ipa
+          retention-days: 14
+
+      # ------------------------------------------------------------------
+      # PATH B: SIGNED IPA (Requires GitHub Secrets for Apple Signing)
+      # Secrets needed:
+      #   IOS_BUILD_CERTIFICATE_BASE64   - base64 of Distribution/Dev .p12
+      #   IOS_P12_PASSWORD               - password for the .p12 file
+      #   IOS_PROVISION_PROFILE_BASE64   - base64 of .mobileprovision
+      #   IOS_PROVISION_PROFILE_NAME     - exact Profile Name in Apple Portal
+      #   IOS_TEAM_ID                    - 10-char Apple Developer Team ID
+      # ------------------------------------------------------------------
+      - name: Install Apple Certificate & Provisioning Profile
+        if: ${{ github.event.inputs.build_type == 'signed' }}
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.IOS_BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.IOS_KEYCHAIN_PASSWORD || 'github-actions-temp-keychain' }}
+        run: |
+          if [ -z "$BUILD_CERTIFICATE_BASE64" ] || [ -z "$PROVISION_PROFILE_BASE64" ]; then
+            echo "::error::Missing IOS_BUILD_CERTIFICATE_BASE64 or IOS_PROVISION_PROFILE_BASE64 repository secrets."
+            exit 1
+          fi
+
+          CERTIFICATE_PATH=$RUNNER_TEMP/build_certificate.p12
+          PP_PATH=$RUNNER_TEMP/build_pp.mobileprovision
+          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
+
+          echo -n "$BUILD_CERTIFICATE_BASE64" | base64 --decode -o "$CERTIFICATE_PATH"
+          echo -n "$PROVISION_PROFILE_BASE64" | base64 --decode -o "$PP_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          security import "$CERTIFICATE_PATH" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          cp "$PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/
+
+      - name: Generate ExportOptions.plist & Build Signed IPA
+        if: ${{ github.event.inputs.build_type == 'signed' }}
+        env:
+          TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          PROFILE_NAME: ${{ secrets.IOS_PROVISION_PROFILE_NAME }}
+          EXPORT_METHOD: ${{ github.event.inputs.export_method || 'ad-hoc' }}
+        run: |
+          cat > ios/ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>${EXPORT_METHOD}</string>
+            <key>teamID</key>
+            <string>${TEAM_ID}</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>com.financet.app</key>
+              <string>${PROFILE_NAME}</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+          flutter build ipa --release \
+            --export-options-plist=ios/ExportOptions.plist \
+            --dart-define=API_BASE_URL=${{ github.event.inputs.api_base_url || 'https://api.yourdomain.com' }}
+
+      - name: Upload Signed IPA Artifact
+        if: ${{ github.event.inputs.build_type == 'signed' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: FinanceT-iOS-Signed-IPA
+          path: mobile_app/build/ios/ipa/*.ipa
+          retention-days: 14
+
+      - name: Cleanup Keychain & Temp Signing Files
+        if: ${{ always() && github.event.inputs.build_type == 'signed' }}
+        run: |
+          security delete-keychain $RUNNER_TEMP/app-signing.keychain-db || true
+          rm -f $RUNNER_TEMP/build_certificate.p12 $RUNNER_TEMP/build_pp.mobileprovision ios/ExportOptions.plist

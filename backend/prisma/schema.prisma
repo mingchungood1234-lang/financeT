@@ -1,0 +1,89 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Provider {
+  TNG
+  CIMB
+  WISE
+  HLB
+}
+
+enum TransactionDirection {
+  INFLOW
+  OUTFLOW
+  INTERNAL_TRANSFER
+}
+
+enum SourceChannel {
+  ANDROID_PUSH
+  EMAIL
+  IOS_SHARE
+  IOS_SHORTCUT
+  PDF_STATEMENT
+}
+
+model User {
+  id                         String        @id @default(uuid()) @db.Uuid
+  email                      String        @unique
+  apiKeyHash                 String        @unique @map("api_key_hash")
+  inboundEmailAlias          String        @unique @map("inbound_email_alias")
+  forwardingVerified         Boolean       @default(false) @map("forwarding_verified")
+  forwardingConfirmationCode String?       @map("forwarding_confirmation_code")
+  baseCurrency               String        @default("MYR") @map("base_currency") @db.VarChar(3)
+  createdAt                  DateTime      @default(now()) @map("created_at")
+  accounts                   Account[]
+  transactions               Transaction[]
+
+  @@map("users")
+}
+
+model Account {
+  id             String        @id @default(uuid()) @db.Uuid
+  userId         String        @map("user_id") @db.Uuid
+  provider       Provider
+  accountLabel   String        @map("account_label")
+  currency       String        @default("MYR") @db.VarChar(3)
+  currentBalance Decimal       @default(0) @map("current_balance") @db.Decimal(14, 4)
+  lastSyncedAt   DateTime?     @map("last_synced_at")
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions   Transaction[]
+
+  @@unique([userId, provider, accountLabel])
+  @@index([userId, provider])
+  @@map("accounts")
+}
+
+model Transaction {
+  id                    String               @id @default(uuid()) @db.Uuid
+  userId                String               @map("user_id") @db.Uuid
+  accountId             String               @map("account_id") @db.Uuid
+  provider              Provider
+  direction             TransactionDirection
+  amount                Decimal              @db.Decimal(14, 4)
+  currency              String               @default("MYR") @db.VarChar(3)
+  myrEquivalent         Decimal              @map("myr_equivalent") @db.Decimal(14, 4)
+  merchantOrCounterparty String              @map("merchant_or_counterparty")
+  category              String               @default("Uncategorized")
+  referenceNo           String?              @map("reference_no")
+  sourceChannel         SourceChannel        @map("source_channel")
+  fingerprintHash       String               @unique @map("fingerprint_hash")
+  pairedTransactionId   String?              @map("paired_transaction_id") @db.Uuid
+  rawPayload            Json                 @map("raw_payload")
+  occurredAt            DateTime             @map("occurred_at")
+  createdAt             DateTime             @default(now()) @map("created_at")
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([userId, occurredAt(sort: Desc)])
+  @@index([userId, provider, occurredAt(sort: Desc)])
+  @@index([userId, direction, occurredAt(sort: Desc)])
+  @@index([userId, category])
+  @@map("transactions")
+}
