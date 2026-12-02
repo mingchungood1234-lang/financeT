@@ -2,19 +2,43 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: financet-postgres
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: financet
-      POSTGRES_PASSWORD: financet_secret
-      POSTGRES_DB: financet
+      POSTGRES_USER: ${POSTGRES_USER:-financet}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-financet_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-financet}
     ports:
       - "5432:5432"
     volumes:
       - financet_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U financet -d financet"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-financet} -d ${POSTGRES_DB:-financet}"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: financet-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: ./.env
+        required: false
+      - path: ./backend/.env
+        required: false
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: ${PORT:-3000}
+      HOST: 0.0.0.0
+      # Always use the internal Docker network hostname `postgres` inside the container
+      DATABASE_URL: postgresql://${POSTGRES_USER:-financet}:${POSTGRES_PASSWORD:-financet_secret}@postgres:5432/${POSTGRES_DB:-financet}?schema=public
+    ports:
+      - "${PORT:-3000}:3000"
 
 volumes:
   financet_pgdata:
