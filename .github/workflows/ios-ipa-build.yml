@@ -47,7 +47,6 @@ jobs:
       EXPORT_METHOD: ${{ github.event.inputs.export_method || 'ad-hoc' }}
       API_BASE_URL: ${{ github.event.inputs.api_base_url || 'https://api.yourdomain.com' }}
       BUNDLE_ID: com.financet.app
-      IOS_DEPLOYMENT_TARGET: '14.0'
 
     steps:
       - name: Checkout repository
@@ -79,14 +78,25 @@ jobs:
 
             flutter create --platforms=ios --org com.financet --project-name financet_app .
 
-            # Normalize Bundle Identifier to com.financet.app and minimum deployment target to iOS 14.0
+            # Normalize Bundle Identifier to com.financet.app (preserve Flutter SDK's native IPHONEOS_DEPLOYMENT_TARGET)
             sed -i '' "s/com.financet.financetApp/${BUNDLE_ID}/g" ios/Runner.xcodeproj/project.pbxproj
-            sed -i '' "s/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;/IPHONEOS_DEPLOYMENT_TARGET = ${IOS_DEPLOYMENT_TARGET};/g" ios/Runner.xcodeproj/project.pbxproj
+
+            # Detect the minimum iOS deployment target required by this Flutter SDK and sync Podfile to it
+            SDK_IOS_TARGET=$(grep -m1 "IPHONEOS_DEPLOYMENT_TARGET" ios/Runner.xcodeproj/project.pbxproj | sed -E 's/.*= ([0-9.]+);.*/\1/')
+            SDK_IOS_TARGET=${SDK_IOS_TARGET:-15.0}
+            echo "Detected Flutter SDK iOS deployment target: ${SDK_IOS_TARGET}"
 
             # Restore custom Podfile, entitlements & ShareExtension
             [ -f "/tmp/financet_ios_backup/Podfile" ] && cp /tmp/financet_ios_backup/Podfile ios/Podfile
             [ -f "/tmp/financet_ios_backup/Runner.entitlements" ] && cp /tmp/financet_ios_backup/Runner.entitlements ios/Runner/Runner.entitlements
             [ -d "/tmp/financet_ios_backup/ShareExtension" ] && cp -R /tmp/financet_ios_backup/ShareExtension ios/
+
+            # Sync ios/Podfile to match Flutter SDK's exact iOS deployment target (never downgrade!)
+            if [ -f "ios/Podfile" ]; then
+              sed -i '' "s/platform :ios, '[0-9.]*'/platform :ios, '${SDK_IOS_TARGET}'/g" ios/Podfile
+              sed -i '' "s/< 15\.0/< ${SDK_IOS_TARGET}/g" ios/Podfile
+              sed -i '' "s/= '15\.0'/= '${SDK_IOS_TARGET}'/g" ios/Podfile
+            fi
 
             # Merge FinanceT display name, App Group, bank URL schemes, and Share URL scheme into Info.plist
             PLIST="ios/Runner/Info.plist"
@@ -127,6 +137,56 @@ jobs:
             flutter build ios --config-only --release --no-codesign \
               --dart-define="API_BASE_URL=${API_BASE_URL}"
           fi
+
+          # Auto-sync Podfile & Xcode deployment target to >= Flutter SDK's Flutter.podspec minimum
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          candidates = [15.0]
+          pattern = re.compile(
+              r"(?:IPHONEOS_DEPLOYMENT_TARGET\s*=\s*|ios\.deployment_target\s*=\s*['\"]|platform\s*=\s*:ios,\s*['\"])(\d+\.\d+)"
+          )
+          for path_str in [
+              "ios/Runner.xcodeproj/project.pbxproj",
+              "ios/Flutter/Flutter.podspec",
+          ]:
+              p = Path(path_str)
+              if p.exists():
+                  for m in pattern.findall(p.read_text(errors="ignore")):
+                      candidates.append(float(m))
+
+          gen = Path("ios/Flutter/Generated.xcconfig")
+          if gen.exists():
+              m = re.search(r"FLUTTER_ROOT=(.+)", gen.read_text())
+              if m:
+                  flutter_root = Path(m.group(1).strip())
+                  for glob_pat in [
+                      "bin/cache/artifacts/engine/ios*/Flutter.podspec",
+                      "packages/flutter_tools/**/Flutter.podspec*",
+                  ]:
+                      for podspec in flutter_root.glob(glob_pat):
+                          for v in pattern.findall(podspec.read_text(errors="ignore")):
+                              candidates.append(float(v))
+
+          target = f"{max(candidates):.1f}"
+          print(f"Resolved iOS deployment target across Xcode & Flutter SDK: {target}")
+
+          podfile = Path("ios/Podfile")
+          if podfile.exists():
+              txt = podfile.read_text()
+              txt = re.sub(r"platform :ios,\s*'[\d.]+'", f"platform :ios, '{target}'", txt)
+              txt = re.sub(r"<\s*[\d.]+", f"< {target}", txt)
+              txt = re.sub(r"\['IPHONEOS_DEPLOYMENT_TARGET'\]\s*=\s*'[\d.]+'", f"['IPHONEOS_DEPLOYMENT_TARGET'] = '{target}'", txt)
+              podfile.write_text(txt)
+
+          pbx = Path("ios/Runner.xcodeproj/project.pbxproj")
+          if pbx.exists():
+              txt = pbx.read_text()
+              txt = re.sub(r"IPHONEOS_DEPLOYMENT_TARGET = [\d.]+;", f"IPHONEOS_DEPLOYMENT_TARGET = {target};", txt)
+              pbx.write_text(txt)
+          PY
+
           cd ios
           pod install --repo-update
 
